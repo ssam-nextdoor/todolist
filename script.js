@@ -656,7 +656,7 @@ async function joinRoom(code, options = {}) {
   }
 }
 
-function leaveRoom() {
+function disconnectParty() {
   if (COLLAB.listener && COLLAB.db && COLLAB.roomId) {
     COLLAB.db.ref(`rooms/${COLLAB.roomId}`).off('value', COLLAB.listener);
   }
@@ -665,15 +665,40 @@ function leaveRoom() {
   COLLAB.members = {};
   COLLAB.listener = null;
   localStorage.removeItem(ROOM_STORAGE_KEY);
+  localStorage.removeItem(HOST_ROOM_KEY);
 
   const url = new URL(window.location.href);
   url.searchParams.delete('room');
   window.history.replaceState({}, '', url.toString());
+}
 
+function leaveRoom() {
+  disconnectParty();
+  state.meta.hostedRoom = false;
+  state.meta.joinedRoom = false;
+  saveLocal();
   updatePartyUI();
   renderPartyMembers();
   closeSettingsModal();
   showToast('파티를 나갔습니다');
+}
+
+function resetAllData() {
+  const ok = confirm(
+    '모든 일정·루틴·메모가 이 기기에서 삭제되고 파티 연결이 해제됩니다.\n\n닉네임과 앱 설정은 유지됩니다. 계속할까요?'
+  );
+  if (!ok) return;
+
+  disconnectParty();
+  state = defaultState();
+  selectedDate = null;
+  currentMonth = new Date();
+  localStorage.removeItem(STORAGE_KEY);
+  saveLocal();
+  closeDetail();
+  updatePartyUI();
+  renderAll();
+  showToast('데이터가 초기화되었습니다. 새로 시작할 수 있어요!');
 }
 
 function copyRoomLink() {
@@ -1834,6 +1859,7 @@ function bindEvents() {
   document.getElementById('settingsOverlay').addEventListener('click', closeSettingsModal);
   document.getElementById('savePlayerName').addEventListener('click', savePlayerNameFromSettings);
   document.getElementById('saveUserPrefs').addEventListener('click', savePrefsFromSettings);
+  document.getElementById('resetAllData').addEventListener('click', resetAllData);
   document.querySelectorAll('.settings-tab').forEach(tab => {
     tab.addEventListener('click', () => switchSettingsPanel(tab.dataset.settings));
   });
