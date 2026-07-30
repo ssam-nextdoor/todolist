@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QUEST LOG — 일정 RPG</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Press+Start+2P&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="scanlines" aria-hidden="true"></div>
+  <div class="app">
+    <header class="header pixel-box">
+      <div class="header-top">
+        <h1 class="logo">QUEST LOG</h1>
+        <div class="header-actions">
+          <div class="player-hud pixel-box-sm" id="playerHud"></div>
+          <span class="collab-badge" id="collabBadge" hidden>
+            <span class="collab-dot"></span>
+            <span id="collabBadgeText">SYNC</span>
+          </span>
+          <button type="button" class="btn btn-collab" id="collabBtn" title="친구와 함께 편집">▶ CO-OP</button>
+        </div>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="calendar" role="tab">▣ 캘린더</button>
+        <button type="button" class="tab" data-tab="inbox" role="tab">☰ 할 일 리스트</button>
+        <button type="button" class="tab" data-tab="weekly" role="tab">▤ 주간</button>
+        <button type="button" class="tab" data-tab="routines" role="tab">↻ 루틴</button>
+        <button type="button" class="tab" data-tab="stats" role="tab">★ 업적</button>
+      </nav>
+    </header>
+
+    <main class="main">
+      <!-- 메인 캘린더 -->
+      <section class="view view-calendar active" id="viewCalendar" role="tabpanel">
+        <div class="calendar-toolbar pixel-box-sm">
+          <div class="month-nav">
+            <button type="button" class="icon-btn" id="prevMonth" aria-label="이전 달">◀</button>
+            <span class="month-label" id="monthLabel">2025.08</span>
+            <button type="button" class="icon-btn" id="nextMonth" aria-label="다음 달">▶</button>
+          </div>
+          <button type="button" class="btn btn-ghost" id="goToday">TODAY</button>
+        </div>
+        <div class="calendar-grid pixel-box">
+          <div class="weekday-header">
+            <span class="sun">SUN</span><span>MON</span><span>TUE</span><span>WED</span><span>THU</span><span>FRI</span><span class="sat">SAT</span>
+          </div>
+          <div class="days-grid" id="daysGrid"></div>
+        </div>
+        <div class="calendar-legend pixel-box-sm" id="calendarLegend"></div>
+      </section>
+
+      <!-- 할 일 리스트 (인박스) -->
+      <section class="view view-inbox" id="viewInbox" role="tabpanel" hidden>
+        <div class="section-header">
+          <h2>☰ QUEST MEMO</h2>
+          <span class="date-badge">자유 메모 → 일정 복사</span>
+        </div>
+        <p class="inbox-desc">떠오른 할 일을 적어두고, 준비되면 캘린더 일정으로 복사하세요!</p>
+        <form class="add-form inbox-form pixel-box-sm" id="inboxForm">
+          <input type="text" id="inboxInput" placeholder="할 일을 입력..." maxlength="80" required>
+          <button type="submit" class="btn btn-primary">+ ADD</button>
+        </form>
+        <ul class="inbox-list" id="inboxList"></ul>
+      </section>
+
+      <!-- 주별 일정 -->
+      <section class="view view-weekly" id="viewWeekly" role="tabpanel" hidden>
+        <div class="section-header">
+          <h2>▤ WEEKLY MAP</h2>
+          <span class="date-badge" id="weeklyRange"></span>
+        </div>
+        <div class="weekly-content" id="weeklyContent"></div>
+      </section>
+
+      <!-- 루틴 설정 -->
+      <section class="view view-routines" id="viewRoutines" role="tabpanel" hidden>
+        <div class="section-header">
+          <h2>↻ ROUTINE SETUP</h2>
+        </div>
+        <form class="routine-form pixel-box" id="routineForm">
+          <input type="hidden" id="routineEditId" value="">
+          <div class="form-field">
+            <label for="routineInput">루틴 이름</label>
+            <input type="text" id="routineInput" placeholder="예: 아침 스트레칭" maxlength="50" required>
+          </div>
+          <div class="form-field">
+            <label>태그 색상</label>
+            <div class="color-picker" id="colorPicker"></div>
+            <input type="hidden" id="routineColor" value="#6bcbff">
+          </div>
+          <div class="form-field">
+            <label>기준</label>
+            <div class="freq-options">
+              <label class="freq-option">
+                <input type="radio" name="frequency" value="daily" checked>
+                <span>매일</span>
+              </label>
+              <label class="freq-option">
+                <input type="radio" name="frequency" value="weekly">
+                <span>주</span>
+                <input type="number" id="weeklyCount" min="1" max="7" value="3" class="freq-count">
+                <span>회</span>
+              </label>
+              <label class="freq-option">
+                <input type="radio" name="frequency" value="monthly">
+                <span>월</span>
+                <input type="number" id="monthlyCount" min="1" max="31" value="4" class="freq-count">
+                <span>회</span>
+              </label>
+            </div>
+          </div>
+          <div class="form-field" id="dailyDaysField">
+            <label>요일 선택</label>
+            <div class="day-pills" id="dayPills">
+              <button type="button" class="day-pill active" data-day="0">일</button>
+              <button type="button" class="day-pill active" data-day="1">월</button>
+              <button type="button" class="day-pill active" data-day="2">화</button>
+              <button type="button" class="day-pill active" data-day="3">수</button>
+              <button type="button" class="day-pill active" data-day="4">목</button>
+              <button type="button" class="day-pill active" data-day="5">금</button>
+              <button type="button" class="day-pill active" data-day="6">토</button>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="routineSubmitBtn">+ SAVE</button>
+            <button type="button" class="btn btn-ghost" id="routineCancelEdit" hidden>CANCEL</button>
+          </div>
+        </form>
+        <ul class="routine-settings-list" id="routineSettingsList"></ul>
+      </section>
+
+      <!-- 업적 / 스탯 -->
+      <section class="view view-stats" id="viewStats" role="tabpanel" hidden>
+        <div class="section-header">
+          <h2>★ ADVENTURE LOG</h2>
+        </div>
+        <div class="player-card pixel-box" id="playerCard"></div>
+        <div class="stats-period">
+          <button type="button" class="period-btn active" data-period="week">WEEK</button>
+          <button type="button" class="period-btn" data-period="month">MONTH</button>
+          <button type="button" class="period-btn" data-period="year">YEAR</button>
+        </div>
+        <div class="stats-section">
+          <h3 class="stats-section-title">▸ QUEST CLEAR</h3>
+          <div id="questStats"></div>
+        </div>
+        <div class="stats-section">
+          <h3 class="stats-section-title">▸ ROUTINE RAID</h3>
+          <div class="stats-content" id="statsContent"></div>
+        </div>
+        <div class="stats-section">
+          <h3 class="stats-section-title">▸ BADGE COLLECTION</h3>
+          <div class="badge-grid" id="badgeGrid"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 날짜 상세 패널 -->
+  <aside class="detail-panel" id="detailPanel" aria-hidden="true">
+    <div class="detail-overlay" id="detailOverlay"></div>
+    <div class="detail-sheet pixel-box">
+      <div class="detail-header">
+        <h2 id="detailDateLabel">8월 12일</h2>
+        <button type="button" class="icon-btn close-btn" id="closeDetail" aria-label="닫기">✕</button>
+      </div>
+      <div class="detail-body">
+        <section class="detail-section">
+          <h3>▸ QUEST</h3>
+          <form class="add-form" id="todoForm">
+            <input type="text" id="todoInput" placeholder="할 일 추가" maxlength="80" required>
+            <input type="time" id="todoTime" value="09:00">
+            <button type="submit" class="btn btn-primary">+</button>
+          </form>
+          <ul class="item-list" id="todoList"></ul>
+        </section>
+        <section class="detail-section">
+          <h3>▸ ROUTINE</h3>
+          <ul class="item-list routine-check-list" id="routineList"></ul>
+        </section>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 일정 복사 모달 -->
+  <div class="pixel-modal" id="copyModal" aria-hidden="true">
+    <div class="modal-overlay" id="copyOverlay"></div>
+    <div class="modal-sheet pixel-box">
+      <div class="modal-header">
+        <h2 id="copyModalTitle">▶ COPY TO SCHEDULE</h2>
+        <button type="button" class="icon-btn" id="closeCopy" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="copy-preview" id="copyPreview"></p>
+        <div class="form-field">
+          <label for="copyDate">날짜</label>
+          <input type="date" id="copyDate">
+        </div>
+        <div class="form-field">
+          <label for="copyTime">시간</label>
+          <input type="time" id="copyTime" value="09:00">
+        </div>
+        <button type="button" class="btn btn-primary btn-block" id="confirmCopy">일정에 추가!</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 협업 모달 -->
+  <div class="collab-modal" id="collabModal" aria-hidden="true">
+    <div class="collab-overlay" id="collabOverlay"></div>
+    <div class="collab-sheet pixel-box">
+      <div class="collab-header">
+        <h2>▶ CO-OP MODE</h2>
+        <button type="button" class="icon-btn" id="closeCollab" aria-label="닫기">✕</button>
+      </div>
+      <div class="collab-body">
+        <div id="collabActive" hidden>
+          <div class="room-info">
+            <span class="room-label">ROOM CODE</span>
+            <span class="room-code" id="activeRoomCode">------</span>
+          </div>
+          <p class="collab-status" id="collabStatus">
+            <span class="collab-dot online"></span> LIVE SYNC
+          </p>
+          <p class="collab-hint">친구에게 링크를 보내면 함께 편집할 수 있어요.</p>
+          <button type="button" class="btn btn-primary btn-block" id="copyRoomLink">LINK COPY</button>
+          <button type="button" class="btn btn-ghost btn-block" id="leaveRoom">LEAVE</button>
+        </div>
+        <div id="collabIdle">
+          <p class="collab-desc">방을 만들거나 코드를 입력해 실시간 협업하세요.</p>
+          <button type="button" class="btn btn-primary btn-block" id="createRoom">NEW ROOM</button>
+          <div class="collab-divider"><span>OR</span></div>
+          <form id="joinRoomForm" class="join-form">
+            <input type="text" id="roomCodeInput" placeholder="CODE" maxlength="6" pattern="[A-Za-z0-9]{6}" autocomplete="off">
+            <button type="submit" class="btn btn-primary">JOIN</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="sprites.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+  <script src="firebase-config.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
