@@ -21,7 +21,8 @@
             <span class="collab-dot"></span>
             <span id="collabBadgeText">SYNC</span>
           </span>
-          <button type="button" class="btn btn-collab" id="collabBtn" title="파티원과 함께 편집">▶ 파티</button>
+          <button type="button" class="btn btn-collab" id="collabBtn" title="파티 설정">▶ 파티</button>
+          <button type="button" class="icon-btn settings-btn" id="settingsBtn" title="설정" aria-label="설정">⚙</button>
         </div>
       </div>
       <nav class="tabs" role="tablist">
@@ -152,6 +153,10 @@
           <h3 class="stats-section-title">▸ ROUTINE RAID</h3>
           <div class="stats-content" id="statsContent"></div>
         </div>
+        <div class="stats-section" id="partyMembersSection" hidden>
+          <h3 class="stats-section-title">▸ PARTY ROSTER</h3>
+          <div class="party-roster" id="partyMembersList"></div>
+        </div>
         <div class="stats-section">
           <h3 class="stats-section-title">▸ BADGE COLLECTION</h3>
           <div class="badge-grid" id="badgeGrid"></div>
@@ -209,42 +214,70 @@
     </div>
   </div>
 
-  <!-- 협업 모달 -->
-  <div class="collab-modal" id="collabModal" aria-hidden="true">
-    <div class="collab-overlay" id="collabOverlay"></div>
-    <div class="collab-sheet pixel-box">
-      <div class="collab-header">
-        <h2>▶ 파티 모드</h2>
-        <button type="button" class="icon-btn" id="closeCollab" aria-label="닫기">✕</button>
+  <!-- 설정 모달 -->
+  <div class="pixel-modal settings-modal" id="settingsModal" aria-hidden="true">
+    <div class="modal-overlay" id="settingsOverlay"></div>
+    <div class="modal-sheet settings-sheet pixel-box">
+      <div class="modal-header">
+        <h2>⚙ SETTINGS</h2>
+        <button type="button" class="icon-btn" id="closeSettings" aria-label="닫기">✕</button>
       </div>
-      <div class="collab-body">
-        <div class="form-field player-name-field">
-          <label for="playerNameInput">내 닉네임</label>
-          <input type="text" id="playerNameInput" placeholder="예: 모험가민수" maxlength="12" autocomplete="nickname">
-          <p class="field-hint">파티 모드에서 등록한 일정에 내 이름이 표시돼요.</p>
-        </div>
-        <div id="collabActive" hidden>
-          <div class="room-info">
-            <span class="room-label">ROOM CODE</span>
-            <span class="room-code" id="activeRoomCode">------</span>
+      <div class="modal-body settings-body">
+        <nav class="settings-nav" role="tablist">
+          <button type="button" class="settings-tab active" data-settings="profile">프로필</button>
+          <button type="button" class="settings-tab" data-settings="party">파티</button>
+          <button type="button" class="settings-tab" data-settings="prefs">기타</button>
+        </nav>
+
+        <section class="settings-panel active" id="settingsProfile" data-panel="profile">
+          <h3 class="settings-panel-title">▸ 내 프로필</h3>
+          <div class="form-field">
+            <label for="settingsPlayerName">닉네임</label>
+            <input type="text" id="settingsPlayerName" placeholder="예: 모험가민수" maxlength="12" autocomplete="nickname">
+            <p class="field-hint">파티 모드에서 일정 등록·완료 시 표시되는 이름이에요.</p>
           </div>
-          <p class="collab-status" id="collabStatus">
-            <span class="collab-dot online"></span> LIVE SYNC
-          </p>
-          <p class="collab-player">접속 중: <strong id="activePlayerName">-</strong></p>
-          <p class="collab-hint">링크로 친구를 초대하세요. 각자 등록한 일정에 닉네임이 붙어요.</p>
-          <button type="button" class="btn btn-primary btn-block" id="copyRoomLink">초대 링크 복사</button>
-          <button type="button" class="btn btn-ghost btn-block" id="leaveRoom">파티 나가기</button>
-        </div>
-        <div id="collabIdle">
-          <p class="collab-desc">같은 일정을 실시간으로 공유합니다. 각 파티원이 추가한 할 일에 누가 등록했는지 표시돼요.</p>
-          <button type="button" class="btn btn-primary btn-block" id="createRoom">새 파티 만들기</button>
-          <div class="collab-divider"><span>OR</span></div>
-          <form id="joinRoomForm" class="join-form">
-            <input type="text" id="roomCodeInput" placeholder="방 코드" maxlength="6" pattern="[A-Za-z0-9]{6}" autocomplete="off">
-            <button type="submit" class="btn btn-primary">참여</button>
-          </form>
-        </div>
+          <button type="button" class="btn btn-primary btn-block" id="savePlayerName">닉네임 저장</button>
+        </section>
+
+        <section class="settings-panel" id="settingsParty" data-panel="party" hidden>
+          <h3 class="settings-panel-title">▸ 파티 설정</h3>
+          <div id="partyActive" hidden>
+            <div class="party-role-badge" id="partyRoleBadge">🤝 파티원</div>
+            <div class="room-info">
+              <span class="room-label">ROOM CODE</span>
+              <span class="room-code" id="activeRoomCode">------</span>
+            </div>
+            <p class="collab-status">
+              <span class="collab-dot online"></span> LIVE SYNC
+            </p>
+            <p class="collab-hint">초대 링크는 <strong>파티원용</strong>이에요. 파티장도 같은 방에 머물며 역할이 유지됩니다.</p>
+            <div class="party-roster-settings" id="partyRosterSettings"></div>
+            <button type="button" class="btn btn-primary btn-block" id="copyRoomLink">초대 링크 복사</button>
+            <button type="button" class="btn btn-ghost btn-block" id="leaveRoom">파티 나가기</button>
+          </div>
+          <div id="partyIdle">
+            <p class="collab-desc">같은 일정을 실시간으로 공유합니다. 파티장과 파티원 역할이 구분되고, 서로의 업적도 볼 수 있어요.</p>
+            <button type="button" class="btn btn-primary btn-block" id="createRoom">새 파티 만들기 (파티장)</button>
+            <div class="collab-divider"><span>OR</span></div>
+            <form id="joinRoomForm" class="join-form">
+              <input type="text" id="roomCodeInput" placeholder="방 코드" maxlength="6" pattern="[A-Za-z0-9]{6}" autocomplete="off">
+              <button type="submit" class="btn btn-primary">파티 참여</button>
+            </form>
+          </div>
+        </section>
+
+        <section class="settings-panel" id="settingsPrefs" data-panel="prefs" hidden>
+          <h3 class="settings-panel-title">▸ 사용자 설정</h3>
+          <div class="form-field">
+            <label for="settingsDefaultTime">기본 일정 시간</label>
+            <input type="time" id="settingsDefaultTime" value="09:00">
+          </div>
+          <label class="settings-check">
+            <input type="checkbox" id="settingsXpToast" checked>
+            <span>XP 토스트 알림 표시</span>
+          </label>
+          <button type="button" class="btn btn-primary btn-block" id="saveUserPrefs">설정 저장</button>
+        </section>
       </div>
     </div>
   </div>

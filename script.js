@@ -1,7 +1,10 @@
 /* ===== Data & Storage ===== */
 const STORAGE_KEY = 'calendarTodoApp';
 const ROOM_STORAGE_KEY = 'calendarTodoRoom';
+const HOST_ROOM_KEY = 'calendarTodoHostRoom';
 const PLAYER_NAME_KEY = 'calendarTodoPlayerName';
+const CLIENT_ID_KEY = 'calendarTodoClientId';
+const USER_SETTINGS_KEY = 'calendarTodoSettings';
 const ROUTINE_COLORS = ['#6bcbff', '#38b764', '#ff8844', '#c77dff', '#29adff', '#b13e53'];
 const AUTHOR_COLORS = ['#6bcbff', '#ff8844', '#c77dff', '#38b764', '#ffcd75', '#ff6b9d', '#29adff', '#b13e53'];
 
@@ -20,13 +23,36 @@ let statsPeriod = 'week';
 let copyTargetId = null;
 let copyModalMode = 'assign';
 
+function getClientId() {
+  let id = localStorage.getItem(CLIENT_ID_KEY);
+  if (!id) {
+    id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    localStorage.setItem(CLIENT_ID_KEY, id);
+  }
+  return id;
+}
+
 const COLLAB = {
   roomId: null,
   db: null,
   listener: null,
   isApplyingRemote: false,
-  clientId: Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
+  clientId: getClientId(),
+  hostClientId: null,
+  members: {}
 };
+
+function getUserSettings() {
+  try {
+    return { defaultTodoTime: '09:00', xpToast: true, ...JSON.parse(localStorage.getItem(USER_SETTINGS_KEY) || '{}') };
+  } catch {
+    return { defaultTodoTime: '09:00', xpToast: true };
+  }
+}
+
+function saveUserSettings(prefs) {
+  localStorage.setItem(USER_SETTINGS_KEY, JSON.stringify({ ...getUserSettings(), ...prefs }));
+}
 
 /* ===== Utilities ===== */
 function pad(n) { return String(n).padStart(2, '0'); }
@@ -111,6 +137,10 @@ function showToast(msg) {
   showToast._t = setTimeout(() => el.classList.remove('show'), 2500);
 }
 
+function showXpToast(msg) {
+  if (getUserSettings().xpToast) showToast(msg);
+}
+
 /* ===== Party / Author ===== */
 function isInCoopRoom() {
   return !!COLLAB.roomId;
@@ -124,11 +154,12 @@ function setPlayerName(name) {
   localStorage.setItem(PLAYER_NAME_KEY, name.trim());
 }
 
-function ensurePlayerNameFromInput() {
-  const input = document.getElementById('playerNameInput');
+function ensurePlayerName() {
+  const input = document.getElementById('settingsPlayerName');
   const name = input?.value?.trim() || getPlayerName();
   if (!name) {
-    showToast('닉네임을 먼저 입력하세요');
+    openSettingsModal('profile');
+    showToast('설정에서 닉네임을 먼저 입력하세요');
     input?.focus();
     return null;
   }
@@ -137,12 +168,98 @@ function ensurePlayerNameFromInput() {
   return name;
 }
 
+function isPartyHost() {
+  return isInCoopRoom() && COLLAB.hostClientId === COLLAB.clientId;
+}
+
+function getPartyRole() {
+  if (!isInCoopRoom()) return null;
+  return isPartyHost() ? 'host' : 'member';
+}
+
+function getPartyRoleLabel(role) {
+  return role === 'host' ? '👑 파티장' : '🤝 파티원';
+}
+
 function getAuthorMeta() {
   if (!isInCoopRoom()) return {};
   return {
     authorId: COLLAB.clientId,
     authorName: getPlayerName() || '익명'
   };
+}
+
+function getCompletionMeta() {
+  if (!isInCoopRoom()) return {};
+  return {
+    completedBy: COLLAB.clientId,
+    completedByName: getPlayerName() || '익명'
+  };
+}
+
+function normalizeRemoteRoom(remote) {
+  if (!remote) return null;
+  return {
+    hostClientId: remote.hostClientId || null,
+    todos: remote.todos || [],
+    routines: (remote.routines || []).map(normalizeRoutine),
+    routineCompletions: remote.routineCompletions || [],
+    inbox: remote.inbox || [],
+    members: remote.members || {}
+  };
+}
+
+function computeMemberStats(clientId) {
+  const questDone = t => {
+    if (!t.completed) return false;
+    if (t.completedBy === clientId) return true;
+    if (!t.completedBy && t.authorId === clientId) return true;
+    return false;
+  };
+  const totalQuestsDone = state.todos.filter(questDone).length;
+  const totalRoutineDone = state.routineCompletions.filter(c => c.completed && c.completedBy === clientId).length;
+  const xp = totalQuestsDone * 10 + totalRoutineDone * 5;
+  const level = Math.min(Math.floor(xp / 100) + 1, 99);
+  const xpInLevel = xp % 100;
+  const title = PLAYER_TITLES[Math.min(level - 1, PLAYER_TITLES.length - 1)];
+  const badgeIds = BADGE_DEFS.filter(b => b.test(getPersonalBadgeContext(clientId))).map(b => b.id);
+  return {
+    xp,
+    level,
+    xpInLevel,
+    title,
+    totalQuestsDone,
+    totalRoutineDone,
+    badgeCount: badgeIds.length,
+    badgeIds
+  };
+}
+
+function buildMemberEntry(role) {
+  const prev = COLLAB.members[COLLAB.clientId] || {};
+  return {
+    name: getPlayerName() || '익명',
+    role,
+    joinedAt: prev.joinedAt || Date.now(),
+    lastSeen: Date.now(),
+    stats: computeMemberStats(COLLAB.clientId)
+  };
+}
+
+function updateOwnMemberEntry() {
+  if (!isInCoopRoom()) return;
+  const role = isPartyHost() ? 'host' : 'member';
+  COLLAB.members[COLLAB.clientId] = buildMemberEntry(role);
+}
+
+function getPartyMemberList() {
+  return Object.entries(COLLAB.members || {})
+    .map(([id, m]) => ({ id, ...m }))
+    .sort((a, b) => {
+      if (a.role === 'host') return -1;
+      if (b.role === 'host') return 1;
+      return (a.joinedAt || 0) - (b.joinedAt || 0);
+    });
 }
 
 function getAuthorColor(authorId) {
@@ -160,10 +277,16 @@ function authorTagHtml(todo) {
   return `<span class="author-tag" style="background:${color};color:#000" title="등록: ${escapeHtml(todo.authorName)}">${escapeHtml(todo.authorName)}</span>`;
 }
 
-function formatTodoDotLabel(todo) {
+function formatCalendarTodoLabel(todo, maxLen = 5) {
+  const title = (todo.title || '').trim();
+  if (title.length <= maxLen) return title;
+  return `${title.slice(0, maxLen)}…`;
+}
+
+function formatCalendarTodoTooltip(todo) {
   const time = todo.time ? `${todo.time.slice(0, 5)} ` : '';
-  const author = todo.authorName ? `@${todo.authorName}` : '';
-  return `${time}${todo.title}${author ? ' ' + author : ''}`;
+  const author = todo.authorName ? ` · @${todo.authorName}` : '';
+  return `${time}${todo.title}${author}`.trim();
 }
 
 /* ===== Persistence & Sync ===== */
@@ -254,55 +377,156 @@ function getRoomUrl(code) {
   return url.toString();
 }
 
-function updateCollabUI() {
+function updatePartyUI() {
   const badge = document.getElementById('collabBadge');
-  const idle = document.getElementById('collabIdle');
-  const active = document.getElementById('collabActive');
+  const idle = document.getElementById('partyIdle');
+  const active = document.getElementById('partyActive');
   const codeEl = document.getElementById('activeRoomCode');
+  const roleBadge = document.getElementById('partyRoleBadge');
 
   if (COLLAB.roomId) {
     badge.hidden = false;
     const name = getPlayerName() || '파티';
-    document.getElementById('collabBadgeText').textContent = `${name} · ${COLLAB.roomId}`;
-    idle.hidden = true;
-    active.hidden = false;
-    codeEl.textContent = COLLAB.roomId;
-    const activeName = document.getElementById('activePlayerName');
-    if (activeName) activeName.textContent = getPlayerName() || '익명';
+    const role = getPartyRole();
+    const rolePrefix = role === 'host' ? '👑' : '🤝';
+    document.getElementById('collabBadgeText').textContent = `${rolePrefix} ${name} · ${COLLAB.roomId}`;
+    if (idle) idle.hidden = true;
+    if (active) active.hidden = false;
+    if (codeEl) codeEl.textContent = COLLAB.roomId;
+    if (roleBadge) {
+      roleBadge.textContent = getPartyRoleLabel(role);
+      roleBadge.className = `party-role-badge${role === 'host' ? ' host' : ''}`;
+    }
   } else {
     badge.hidden = true;
-    idle.hidden = false;
-    active.hidden = true;
+    if (idle) idle.hidden = false;
+    if (active) active.hidden = true;
   }
+
+  renderPartyRosterSettings();
 }
 
-function openCollabModal() {
-  const nameInput = document.getElementById('playerNameInput');
+function renderPartyRosterSettings() {
+  const el = document.getElementById('partyRosterSettings');
+  if (!el) return;
+  if (!isInCoopRoom()) {
+    el.innerHTML = '';
+    return;
+  }
+  el.innerHTML = getPartyMemberList().map(renderPartyMemberCardHtml).join('');
+}
+
+function renderPartyMemberCardHtml(member) {
+  const isMe = member.id === COLLAB.clientId;
+  const isHost = member.role === 'host' || member.id === COLLAB.hostClientId;
+  const stats = member.stats || computeMemberStats(member.id);
+  const badges = (stats.badgeIds || []).slice(0, 6).map(id => {
+    const b = BADGE_DEFS.find(x => x.id === id);
+    return b ? `<span class="party-mini-badge earned" title="${escapeHtml(b.desc)}">${b.icon}</span>` : '';
+  }).join('');
+  return `
+    <div class="party-member-card${isHost ? ' host' : ''}${isMe ? ' is-me' : ''}">
+      <div class="party-member-top">
+        <span class="party-member-name">${escapeHtml(member.name || '익명')}</span>
+        <span class="party-role-tag${isHost ? ' host' : ''}">${isHost ? '파티장' : '파티원'}${isMe ? ' · 나' : ''}</span>
+      </div>
+      <div class="party-member-stats">LV.${stats.level} ${escapeHtml(stats.title)} · ⚔ ${stats.totalQuestsDone} · ↻ ${stats.totalRoutineDone} · ★ ${stats.badgeCount}</div>
+      <div class="party-member-badges">${badges || '<span class="party-mini-badge">업적 없음</span>'}</div>
+    </div>`;
+}
+
+function renderPartyMembers() {
+  const section = document.getElementById('partyMembersSection');
+  const el = document.getElementById('partyMembersList');
+  if (!section || !el) return;
+  if (!isInCoopRoom()) {
+    section.hidden = true;
+    el.innerHTML = '';
+    return;
+  }
+  section.hidden = false;
+  el.innerHTML = getPartyMemberList().map(renderPartyMemberCardHtml).join('');
+}
+
+function openSettingsModal(section = 'profile') {
+  const nameInput = document.getElementById('settingsPlayerName');
   if (nameInput) nameInput.value = getPlayerName();
-  document.getElementById('collabModal').classList.add('open');
-  document.getElementById('collabModal').setAttribute('aria-hidden', 'false');
-  updateCollabUI();
+  const prefs = getUserSettings();
+  const timeInput = document.getElementById('settingsDefaultTime');
+  const xpInput = document.getElementById('settingsXpToast');
+  if (timeInput) timeInput.value = prefs.defaultTodoTime || '09:00';
+  if (xpInput) xpInput.checked = prefs.xpToast !== false;
+  switchSettingsPanel(section);
+  updatePartyUI();
+  document.getElementById('settingsModal').classList.add('open');
+  document.getElementById('settingsModal').setAttribute('aria-hidden', 'false');
 }
 
-function closeCollabModal() {
-  document.getElementById('collabModal').classList.remove('open');
-  document.getElementById('collabModal').setAttribute('aria-hidden', 'true');
+function closeSettingsModal() {
+  document.getElementById('settingsModal').classList.remove('open');
+  document.getElementById('settingsModal').setAttribute('aria-hidden', 'true');
+}
+
+function switchSettingsPanel(section) {
+  document.querySelectorAll('.settings-tab').forEach(tab => {
+    tab.classList.toggle('active', tab.dataset.settings === section);
+  });
+  document.querySelectorAll('.settings-panel').forEach(panel => {
+    const active = panel.dataset.panel === section;
+    panel.classList.toggle('active', active);
+    panel.hidden = !active;
+  });
+}
+
+function savePlayerNameFromSettings() {
+  const input = document.getElementById('settingsPlayerName');
+  const name = input?.value?.trim();
+  if (!name) {
+    showToast('닉네임을 입력하세요');
+    input?.focus();
+    return;
+  }
+  setPlayerName(name);
+  updateOwnMemberEntry();
+  save();
+  updatePartyUI();
+  renderPartyMembers();
+  showToast('닉네임이 저장되었습니다');
+}
+
+function savePrefsFromSettings() {
+  const defaultTodoTime = document.getElementById('settingsDefaultTime')?.value || '09:00';
+  const xpToast = document.getElementById('settingsXpToast')?.checked !== false;
+  saveUserSettings({ defaultTodoTime, xpToast });
+  applyDefaultTodoTime();
+  showToast('설정이 저장되었습니다');
+}
+
+function applyDefaultTodoTime() {
+  const time = getUserSettings().defaultTodoTime || '09:00';
+  const todoTime = document.getElementById('todoTime');
+  const copyTime = document.getElementById('copyTime');
+  if (todoTime && todoTime.dataset.userEdited !== 'true') todoTime.value = time;
+  if (copyTime && copyTime.dataset.userEdited !== 'true') copyTime.value = time;
 }
 
 function applyRemoteState(remote, silent = false) {
-  if (!remote) return;
+  const norm = normalizeRemoteRoom(remote);
+  if (!norm) return;
+  COLLAB.hostClientId = norm.hostClientId;
+  COLLAB.members = norm.members || {};
   COLLAB.isApplyingRemote = true;
   state = {
-    todos: remote.todos || [],
-    routines: (remote.routines || []).map(normalizeRoutine),
-    routineCompletions: remote.routineCompletions || [],
-    inbox: remote.inbox || [],
-    meta: remote.meta || { hostedRoom: false, joinedRoom: false }
+    todos: norm.todos,
+    routines: norm.routines,
+    routineCompletions: norm.routineCompletions,
+    inbox: norm.inbox,
+    meta: state.meta
   };
   saveLocal();
   renderAll();
   COLLAB.isApplyingRemote = false;
-  if (!silent) showToast('친구의 변경사항이 반영되었습니다');
+  if (!silent) showToast('파티원의 변경사항이 반영되었습니다');
 }
 
 function subscribeRoom(roomId) {
@@ -325,24 +549,26 @@ function subscribeRoom(roomId) {
   };
 
   COLLAB.db.ref(`rooms/${roomId}`).on('value', COLLAB.listener);
-  updateCollabUI();
+  updatePartyUI();
 }
 
 function syncToRoom() {
   if (!COLLAB.roomId || !COLLAB.db || COLLAB.isApplyingRemote) return;
+  updateOwnMemberEntry();
   COLLAB.db.ref(`rooms/${COLLAB.roomId}`).set({
+    hostClientId: COLLAB.hostClientId,
     todos: state.todos,
     routines: state.routines,
     routineCompletions: state.routineCompletions,
     inbox: state.inbox,
-    meta: state.meta,
+    members: COLLAB.members,
     updatedAt: Date.now(),
     updatedBy: COLLAB.clientId
   });
 }
 
 async function createRoom() {
-  if (!ensurePlayerNameFromInput()) return;
+  if (!ensurePlayerName()) return;
   COLLAB.db = initFirebase();
   if (!COLLAB.db) {
     showToast('firebase-config.js 설정이 필요합니다');
@@ -351,32 +577,37 @@ async function createRoom() {
 
   const code = generateRoomCode();
   COLLAB.roomId = code;
+  COLLAB.hostClientId = COLLAB.clientId;
+  COLLAB.members = { [COLLAB.clientId]: buildMemberEntry('host') };
   localStorage.setItem(ROOM_STORAGE_KEY, code);
+  localStorage.setItem(HOST_ROOM_KEY, code);
 
   await COLLAB.db.ref(`rooms/${code}`).set({
+    hostClientId: COLLAB.clientId,
     todos: state.todos,
     routines: state.routines,
     routineCompletions: state.routineCompletions,
     inbox: state.inbox,
-    meta: state.meta,
+    members: COLLAB.members,
     updatedAt: Date.now(),
     updatedBy: COLLAB.clientId
   });
 
   subscribeRoom(code);
   state.meta.hostedRoom = true;
-  save();
-  openCollabModal();
-  showToast(`방 ${code}이 생성되었습니다`);
+  state.meta.joinedRoom = false;
+  saveLocal();
+  openSettingsModal('party');
+  showToast(`파티 ${code} 생성! 당신이 파티장입니다`);
 }
 
-async function joinRoom(code) {
+async function joinRoom(code, options = {}) {
   code = code.trim().toUpperCase();
   if (!/^[A-Z0-9]{6}$/.test(code)) {
     showToast('올바른 6자리 방 코드를 입력하세요');
     return;
   }
-  if (!ensurePlayerNameFromInput()) return;
+  if (!ensurePlayerName()) return;
 
   COLLAB.db = initFirebase();
   if (!COLLAB.db) {
@@ -390,12 +621,39 @@ async function joinRoom(code) {
     return;
   }
 
-  applyRemoteState(snap.val());
-  state.meta.joinedRoom = true;
-  save();
+  const remote = snap.val();
+  const isHostRejoin =
+    remote.hostClientId === COLLAB.clientId ||
+    localStorage.getItem(HOST_ROOM_KEY) === code;
+
+  applyRemoteState(remote, true);
+
+  if (!COLLAB.hostClientId && isHostRejoin) {
+    COLLAB.hostClientId = COLLAB.clientId;
+  }
+
+  const role = COLLAB.hostClientId === COLLAB.clientId ? 'host' : 'member';
+  COLLAB.members[COLLAB.clientId] = buildMemberEntry(role);
+
+  if (role === 'host') {
+    state.meta.hostedRoom = true;
+    state.meta.joinedRoom = false;
+    localStorage.setItem(HOST_ROOM_KEY, code);
+  } else {
+    state.meta.joinedRoom = true;
+    state.meta.hostedRoom = false;
+  }
+
+  saveLocal();
   subscribeRoom(code);
-  closeCollabModal();
-  showToast(`방 ${code}에 참여했습니다`);
+  syncToRoom();
+  updatePartyUI();
+  if (!options.silent) {
+    closeSettingsModal();
+    showToast(role === 'host'
+      ? `파티 ${code}에 파티장으로 접속했습니다`
+      : `파티 ${code}에 파티원으로 참여했습니다`);
+  }
 }
 
 function leaveRoom() {
@@ -403,6 +661,8 @@ function leaveRoom() {
     COLLAB.db.ref(`rooms/${COLLAB.roomId}`).off('value', COLLAB.listener);
   }
   COLLAB.roomId = null;
+  COLLAB.hostClientId = null;
+  COLLAB.members = {};
   COLLAB.listener = null;
   localStorage.removeItem(ROOM_STORAGE_KEY);
 
@@ -410,9 +670,10 @@ function leaveRoom() {
   url.searchParams.delete('room');
   window.history.replaceState({}, '', url.toString());
 
-  updateCollabUI();
-  closeCollabModal();
-  showToast('협업 방을 나갔습니다');
+  updatePartyUI();
+  renderPartyMembers();
+  closeSettingsModal();
+  showToast('파티를 나갔습니다');
 }
 
 function copyRoomLink() {
@@ -426,13 +687,10 @@ function copyRoomLink() {
 async function autoJoinFromUrl() {
   if (!isFirebaseReady()) return;
   const params = new URLSearchParams(window.location.search);
-  const room = params.get('room');
-  if (!room) {
-    const saved = localStorage.getItem(ROOM_STORAGE_KEY);
-    if (saved) await joinRoom(saved);
-    return;
-  }
-  await joinRoom(room);
+  const room = params.get('room') || localStorage.getItem(ROOM_STORAGE_KEY);
+  if (!room) return;
+  if (COLLAB.roomId === room) return;
+  await joinRoom(room, { silent: true });
 }
 
 /* ===== Data Queries ===== */
@@ -669,8 +927,9 @@ function renderDayCellEvents(eventsEl, key) {
   todos.slice(0, maxShow).forEach(t => {
     const dot = document.createElement('div');
     dot.className = `event-dot todo${t.completed ? ' done' : ''}`;
-    dot.textContent = formatTodoDotLabel(t);
-    if (t.authorName) dot.style.borderLeft = `3px solid ${getAuthorColor(t.authorId || t.authorName)}`;
+    dot.textContent = formatCalendarTodoLabel(t);
+    dot.title = formatCalendarTodoTooltip(t);
+    if (t.authorName) dot.style.borderLeft = `2px solid ${getAuthorColor(t.authorId || t.authorName)}`;
     eventsEl.appendChild(dot);
   });
 
@@ -701,9 +960,16 @@ function toggleTodo(id) {
   if (t) {
     const wasDone = t.completed;
     t.completed = !t.completed;
+    if (isInCoopRoom()) {
+      if (t.completed) Object.assign(t, getCompletionMeta());
+      else {
+        delete t.completedBy;
+        delete t.completedByName;
+      }
+    }
     save();
     renderAll();
-    if (!wasDone && t.completed) showToast('+10 XP! 퀘스트 클리어!');
+    if (!wasDone && t.completed) showXpToast('+10 XP! 퀘스트 클리어!');
   }
 }
 
@@ -774,14 +1040,27 @@ function toggleRoutine(routineId, date) {
   if (idx >= 0) {
     const wasDone = state.routineCompletions[idx].completed;
     state.routineCompletions[idx].completed = !state.routineCompletions[idx].completed;
+    if (isInCoopRoom()) {
+      if (state.routineCompletions[idx].completed) {
+        Object.assign(state.routineCompletions[idx], getCompletionMeta());
+      } else {
+        delete state.routineCompletions[idx].completedBy;
+        delete state.routineCompletions[idx].completedByName;
+      }
+    }
     save();
     renderAll();
-    if (!wasDone && state.routineCompletions[idx].completed) showToast('+5 XP! 루틴 클리어!');
+    if (!wasDone && state.routineCompletions[idx].completed) showXpToast('+5 XP! 루틴 클리어!');
   } else {
-    state.routineCompletions.push({ routineId, date, completed: true });
+    state.routineCompletions.push({
+      routineId,
+      date,
+      completed: true,
+      ...getCompletionMeta()
+    });
     save();
     renderAll();
-    showToast('+5 XP! 루틴 클리어!');
+    showXpToast('+5 XP! 루틴 클리어!');
   }
 }
 
@@ -1182,7 +1461,20 @@ function hasHistoricalPerfect(period, lookback) {
   return false;
 }
 
-function getPlayerProfile() {
+function getPlayerProfile(clientId = null) {
+  const memberId = clientId || (isInCoopRoom() ? COLLAB.clientId : null);
+  if (memberId && isInCoopRoom()) {
+    const cached = COLLAB.members[memberId]?.stats;
+    const stats = cached || computeMemberStats(memberId);
+    return {
+      xp: stats.xp,
+      level: stats.level,
+      xpInLevel: stats.xpInLevel,
+      title: stats.title,
+      totalQuestsDone: stats.totalQuestsDone,
+      totalRoutineDone: stats.totalRoutineDone
+    };
+  }
   const totalQuestsDone = state.todos.filter(t => t.completed).length;
   const totalRoutineDone = state.routineCompletions.filter(c => c.completed).length;
   const xp = totalQuestsDone * 10 + totalRoutineDone * 5;
@@ -1192,7 +1484,26 @@ function getPlayerProfile() {
   return { xp, level, xpInLevel, title, totalQuestsDone, totalRoutineDone };
 }
 
+function getPersonalBadgeContext(clientId) {
+  const totalQuestsDone = state.todos.filter(t => t.completed && t.completedBy === clientId).length;
+  const isHostMember = clientId === COLLAB.hostClientId;
+  return {
+    totalQuestsDone,
+    totalQuestsAll: state.todos.filter(t => t.authorId === clientId).length,
+    routineCount: state.routines.length,
+    inboxCount: state.inbox.length,
+    hasCooped: isInCoopRoom() && !isHostMember,
+    hasHosted: isHostMember,
+    perfectWeek: hasHistoricalPerfect('week', 52),
+    perfectMonth: hasHistoricalPerfect('month', 12),
+    perfectYear: isPeriodRoutinePerfect('year', new Date())
+  };
+}
+
 function getBadgeContext() {
+  if (isInCoopRoom()) {
+    return getPersonalBadgeContext(COLLAB.clientId);
+  }
   const profile = getPlayerProfile();
   return {
     totalQuestsDone: profile.totalQuestsDone,
@@ -1243,10 +1554,12 @@ function renderPlayerCard() {
   const el = document.getElementById('playerCard');
   if (!el) return;
   const p = getPlayerProfile();
+  const nameLine = getPlayerName() ? `<div class="player-nickname">${escapeHtml(getPlayerName())}${isInCoopRoom() ? ` · ${getPartyRoleLabel(getPartyRole())}` : ''}</div>` : '';
   el.innerHTML = `
     <div class="player-card-top">
       <div class="player-avatar">🧙</div>
       <div class="player-info">
+        ${nameLine}
         <div class="player-title">${p.title}</div>
         <div class="player-level">LEVEL ${p.level}</div>
       </div>
@@ -1313,6 +1626,7 @@ function renderStats() {
   renderPlayerHud();
   renderPlayerCard();
   renderQuestStats();
+  renderPartyMembers();
   renderBadges();
 
   const container = document.getElementById('statsContent');
@@ -1514,16 +1828,15 @@ function bindEvents() {
     tab.addEventListener('click', () => switchTab(tab.dataset.tab));
   });
 
-  document.getElementById('collabBtn').addEventListener('click', openCollabModal);
-  document.getElementById('playerNameInput').addEventListener('change', () => {
-    const name = document.getElementById('playerNameInput').value.trim();
-    if (name) {
-      setPlayerName(name);
-      updateCollabUI();
-    }
+  document.getElementById('collabBtn').addEventListener('click', () => openSettingsModal('party'));
+  document.getElementById('settingsBtn').addEventListener('click', () => openSettingsModal('profile'));
+  document.getElementById('closeSettings').addEventListener('click', closeSettingsModal);
+  document.getElementById('settingsOverlay').addEventListener('click', closeSettingsModal);
+  document.getElementById('savePlayerName').addEventListener('click', savePlayerNameFromSettings);
+  document.getElementById('saveUserPrefs').addEventListener('click', savePrefsFromSettings);
+  document.querySelectorAll('.settings-tab').forEach(tab => {
+    tab.addEventListener('click', () => switchSettingsPanel(tab.dataset.settings));
   });
-  document.getElementById('closeCollab').addEventListener('click', closeCollabModal);
-  document.getElementById('collabOverlay').addEventListener('click', closeCollabModal);
   document.getElementById('createRoom').addEventListener('click', createRoom);
   document.getElementById('joinRoomForm').addEventListener('submit', e => {
     e.preventDefault();
@@ -1531,6 +1844,8 @@ function bindEvents() {
   });
   document.getElementById('copyRoomLink').addEventListener('click', copyRoomLink);
   document.getElementById('leaveRoom').addEventListener('click', leaveRoom);
+  document.getElementById('todoTime')?.addEventListener('change', e => { e.target.dataset.userEdited = 'true'; });
+  document.getElementById('copyTime')?.addEventListener('change', e => { e.target.dataset.userEdited = 'true'; });
 
   document.getElementById('closeDetail').addEventListener('click', closeDetail);
   document.getElementById('detailOverlay').addEventListener('click', closeDetail);
@@ -1697,6 +2012,7 @@ async function init() {
   initColorPicker();
   initCalendarLegend();
   resetRoutineForm();
+  applyDefaultTodoTime();
   renderAll();
   await autoJoinFromUrl();
 }
