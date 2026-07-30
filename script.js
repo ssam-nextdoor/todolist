@@ -1,7 +1,9 @@
 /* ===== Data & Storage ===== */
 const STORAGE_KEY = 'calendarTodoApp';
 const ROOM_STORAGE_KEY = 'calendarTodoRoom';
+const PLAYER_NAME_KEY = 'calendarTodoPlayerName';
 const ROUTINE_COLORS = ['#6bcbff', '#38b764', '#ff8844', '#c77dff', '#29adff', '#b13e53'];
+const AUTHOR_COLORS = ['#6bcbff', '#ff8844', '#c77dff', '#38b764', '#ffcd75', '#ff6b9d', '#29adff', '#b13e53'];
 
 const defaultState = () => ({
   todos: [],
@@ -109,6 +111,61 @@ function showToast(msg) {
   showToast._t = setTimeout(() => el.classList.remove('show'), 2500);
 }
 
+/* ===== Party / Author ===== */
+function isInCoopRoom() {
+  return !!COLLAB.roomId;
+}
+
+function getPlayerName() {
+  return localStorage.getItem(PLAYER_NAME_KEY)?.trim() || '';
+}
+
+function setPlayerName(name) {
+  localStorage.setItem(PLAYER_NAME_KEY, name.trim());
+}
+
+function ensurePlayerNameFromInput() {
+  const input = document.getElementById('playerNameInput');
+  const name = input?.value?.trim() || getPlayerName();
+  if (!name) {
+    showToast('닉네임을 먼저 입력하세요');
+    input?.focus();
+    return null;
+  }
+  setPlayerName(name);
+  if (input) input.value = name;
+  return name;
+}
+
+function getAuthorMeta() {
+  if (!isInCoopRoom()) return {};
+  return {
+    authorId: COLLAB.clientId,
+    authorName: getPlayerName() || '익명'
+  };
+}
+
+function getAuthorColor(authorId) {
+  if (!authorId) return 'var(--text-muted)';
+  let hash = 0;
+  for (let i = 0; i < authorId.length; i++) {
+    hash = (hash + authorId.charCodeAt(i) * (i + 1)) % AUTHOR_COLORS.length;
+  }
+  return AUTHOR_COLORS[hash];
+}
+
+function authorTagHtml(todo) {
+  if (!todo?.authorName) return '';
+  const color = getAuthorColor(todo.authorId || todo.authorName);
+  return `<span class="author-tag" style="background:${color};color:#000" title="등록: ${escapeHtml(todo.authorName)}">${escapeHtml(todo.authorName)}</span>`;
+}
+
+function formatTodoDotLabel(todo) {
+  const time = todo.time ? `${todo.time.slice(0, 5)} ` : '';
+  const author = todo.authorName ? `@${todo.authorName}` : '';
+  return `${time}${todo.title}${author ? ' ' + author : ''}`;
+}
+
 /* ===== Persistence & Sync ===== */
 function saveLocal() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -205,10 +262,13 @@ function updateCollabUI() {
 
   if (COLLAB.roomId) {
     badge.hidden = false;
-    document.getElementById('collabBadgeText').textContent = COLLAB.roomId;
+    const name = getPlayerName() || '파티';
+    document.getElementById('collabBadgeText').textContent = `${name} · ${COLLAB.roomId}`;
     idle.hidden = true;
     active.hidden = false;
     codeEl.textContent = COLLAB.roomId;
+    const activeName = document.getElementById('activePlayerName');
+    if (activeName) activeName.textContent = getPlayerName() || '익명';
   } else {
     badge.hidden = true;
     idle.hidden = false;
@@ -217,6 +277,8 @@ function updateCollabUI() {
 }
 
 function openCollabModal() {
+  const nameInput = document.getElementById('playerNameInput');
+  if (nameInput) nameInput.value = getPlayerName();
   document.getElementById('collabModal').classList.add('open');
   document.getElementById('collabModal').setAttribute('aria-hidden', 'false');
   updateCollabUI();
@@ -280,6 +342,7 @@ function syncToRoom() {
 }
 
 async function createRoom() {
+  if (!ensurePlayerNameFromInput()) return;
   COLLAB.db = initFirebase();
   if (!COLLAB.db) {
     showToast('firebase-config.js 설정이 필요합니다');
@@ -313,6 +376,7 @@ async function joinRoom(code) {
     showToast('올바른 6자리 방 코드를 입력하세요');
     return;
   }
+  if (!ensurePlayerNameFromInput()) return;
 
   COLLAB.db = initFirebase();
   if (!COLLAB.db) {
@@ -605,7 +669,8 @@ function renderDayCellEvents(eventsEl, key) {
   todos.slice(0, maxShow).forEach(t => {
     const dot = document.createElement('div');
     dot.className = `event-dot todo${t.completed ? ' done' : ''}`;
-    dot.textContent = t.time ? `${t.time.slice(0, 5)} ${t.title}` : t.title;
+    dot.textContent = formatTodoDotLabel(t);
+    if (t.authorName) dot.style.borderLeft = `3px solid ${getAuthorColor(t.authorId || t.authorName)}`;
     eventsEl.appendChild(dot);
   });
 
@@ -624,7 +689,8 @@ function addTodo(title, date, time) {
     title: title.trim(),
     date,
     time: time || '09:00',
-    completed: false
+    completed: false,
+    ...getAuthorMeta()
   });
   save();
   renderAll();
@@ -812,9 +878,12 @@ function renderDetailLists(key) {
     li.className = 'list-item';
     li.innerHTML = `
       <div class="checkbox${t.completed ? ' checked' : ''}" data-id="${t.id}" data-type="todo"></div>
-      <span class="list-item-text${t.completed ? ' done' : ''}">${escapeHtml(t.title)}</span>
+      <div class="list-item-main">
+        <span class="list-item-text${t.completed ? ' done' : ''}">${escapeHtml(t.title)}</span>
+        ${authorTagHtml(t)}
+      </div>
       <span class="list-item-time">${t.time ? t.time.slice(0, 5) : ''}</span>
-      <button type="button" class="delete-btn" data-id="${t.id}" data-type="todo" aria-label="삭제">&times;</button>
+      <button type="button" class="delete-btn" data-id="${t.id}" data-type="todo" aria-label="삭제">✕</button>
     `;
     todoList.appendChild(li);
   });
@@ -976,7 +1045,8 @@ function copyInboxToSchedule() {
     title: item.title,
     date,
     time: time || '09:00',
-    completed: false
+    completed: false,
+    ...getAuthorMeta()
   });
   item.linkedTodoId = todoId;
   save();
@@ -1053,7 +1123,7 @@ function renderWeekly() {
       todos.forEach(t => {
         const div = document.createElement('div');
         div.className = `week-item${t.completed ? ' done' : ''}`;
-        div.innerHTML = `<span class="dot" style="background: var(--accent-blue)"></span>${t.time ? t.time.slice(0,5) + ' ' : ''}${escapeHtml(t.title)}`;
+        div.innerHTML = `<span class="dot" style="background: ${t.authorName ? getAuthorColor(t.authorId || t.authorName) : 'var(--accent-blue)'}"></span>${t.time ? t.time.slice(0,5) + ' ' : ''}${escapeHtml(t.title)} ${authorTagHtml(t)}`;
         body.appendChild(div);
       });
     }
@@ -1445,6 +1515,13 @@ function bindEvents() {
   });
 
   document.getElementById('collabBtn').addEventListener('click', openCollabModal);
+  document.getElementById('playerNameInput').addEventListener('change', () => {
+    const name = document.getElementById('playerNameInput').value.trim();
+    if (name) {
+      setPlayerName(name);
+      updateCollabUI();
+    }
+  });
   document.getElementById('closeCollab').addEventListener('click', closeCollabModal);
   document.getElementById('collabOverlay').addEventListener('click', closeCollabModal);
   document.getElementById('createRoom').addEventListener('click', createRoom);

@@ -21,7 +21,7 @@
             <span class="collab-dot"></span>
             <span id="collabBadgeText">SYNC</span>
           </span>
-          <button type="button" class="btn btn-collab" id="collabBtn" title="친구와 함께 편집">▶ CO-OP</button>
+          <button type="button" class="btn btn-collab" id="collabBtn" title="파티원과 함께 편집">▶ 파티</button>
         </div>
       </div>
       <nav class="tabs" role="tablist">
@@ -214,10 +214,15 @@
     <div class="collab-overlay" id="collabOverlay"></div>
     <div class="collab-sheet pixel-box">
       <div class="collab-header">
-        <h2>▶ CO-OP MODE</h2>
+        <h2>▶ 파티 모드</h2>
         <button type="button" class="icon-btn" id="closeCollab" aria-label="닫기">✕</button>
       </div>
       <div class="collab-body">
+        <div class="form-field player-name-field">
+          <label for="playerNameInput">내 닉네임</label>
+          <input type="text" id="playerNameInput" placeholder="예: 모험가민수" maxlength="12" autocomplete="nickname">
+          <p class="field-hint">파티 모드에서 등록한 일정에 내 이름이 표시돼요.</p>
+        </div>
         <div id="collabActive" hidden>
           <div class="room-info">
             <span class="room-label">ROOM CODE</span>
@@ -226,17 +231,18 @@
           <p class="collab-status" id="collabStatus">
             <span class="collab-dot online"></span> LIVE SYNC
           </p>
-          <p class="collab-hint">친구에게 링크를 보내면 함께 편집할 수 있어요.</p>
-          <button type="button" class="btn btn-primary btn-block" id="copyRoomLink">LINK COPY</button>
-          <button type="button" class="btn btn-ghost btn-block" id="leaveRoom">LEAVE</button>
+          <p class="collab-player">접속 중: <strong id="activePlayerName">-</strong></p>
+          <p class="collab-hint">링크로 친구를 초대하세요. 각자 등록한 일정에 닉네임이 붙어요.</p>
+          <button type="button" class="btn btn-primary btn-block" id="copyRoomLink">초대 링크 복사</button>
+          <button type="button" class="btn btn-ghost btn-block" id="leaveRoom">파티 나가기</button>
         </div>
         <div id="collabIdle">
-          <p class="collab-desc">방을 만들거나 코드를 입력해 실시간 협업하세요.</p>
-          <button type="button" class="btn btn-primary btn-block" id="createRoom">NEW ROOM</button>
+          <p class="collab-desc">같은 일정을 실시간으로 공유합니다. 각 파티원이 추가한 할 일에 누가 등록했는지 표시돼요.</p>
+          <button type="button" class="btn btn-primary btn-block" id="createRoom">새 파티 만들기</button>
           <div class="collab-divider"><span>OR</span></div>
           <form id="joinRoomForm" class="join-form">
-            <input type="text" id="roomCodeInput" placeholder="CODE" maxlength="6" pattern="[A-Za-z0-9]{6}" autocomplete="off">
-            <button type="submit" class="btn btn-primary">JOIN</button>
+            <input type="text" id="roomCodeInput" placeholder="방 코드" maxlength="6" pattern="[A-Za-z0-9]{6}" autocomplete="off">
+            <button type="submit" class="btn btn-primary">참여</button>
           </form>
         </div>
       </div>
