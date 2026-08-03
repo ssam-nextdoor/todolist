@@ -8,6 +8,9 @@ const USER_SETTINGS_KEY = 'calendarTodoSettings';
 const ROUTINE_COLORS = ['#6bcbff', '#38b764', '#ff8844', '#c77dff', '#29adff', '#b13e53'];
 const AUTHOR_COLORS = ['#6bcbff', '#ff8844', '#c77dff', '#38b764', '#ffcd75', '#ff6b9d', '#29adff', '#b13e53'];
 
+/** 할 일(캘린더)은 이 API → MongoDB Atlas. 루틴·메모는 브라우저 localStorage. */
+const API_BASE_URL = 'http://localhost:5000';
+
 const defaultState = () => ({
   todos: [],
   routines: [],
@@ -289,9 +292,42 @@ function formatCalendarTodoTooltip(todo) {
   return `${time}${todo.title}${author}`.trim();
 }
 
+/* ===== Todo API (MongoDB via backend) ===== */
+async function apiRequest(path, options = {}) {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...options.headers },
+    ...options
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || `서버 오류 (${res.status})`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+async function loadTodosFromApi() {
+  try {
+    state.todos = await apiRequest('/api/todos');
+  } catch (err) {
+    console.error(err);
+    state.todos = [];
+    showToast('할 일 불러오기 실패 — backend에서 npm run dev 켜져 있는지 확인하세요');
+  }
+}
+
 /* ===== Persistence & Sync ===== */
+function getLocalStatePayload() {
+  return {
+    routines: state.routines,
+    routineCompletions: state.routineCompletions,
+    inbox: state.inbox,
+    meta: state.meta
+  };
+}
+
 function saveLocal() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(getLocalStatePayload()));
 }
 
 function save() {
@@ -304,7 +340,7 @@ function loadFromStorage() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      state = { ...defaultState(), ...parsed };
+      state = { ...defaultState(), ...parsed, todos: [] };
       state.routines = state.routines.map(normalizeRoutine);
       if (!state.inbox) state.inbox = [];
       if (!state.meta) state.meta = { hostedRoom: false, joinedRoom: false };
@@ -516,8 +552,9 @@ function applyRemoteState(remote, silent = false) {
   COLLAB.hostClientId = norm.hostClientId;
   COLLAB.members = norm.members || {};
   COLLAB.isApplyingRemote = true;
+  const todos = state.todos;
   state = {
-    todos: norm.todos,
+    todos,
     routines: norm.routines,
     routineCompletions: norm.routineCompletions,
     inbox: norm.inbox,
@@ -557,7 +594,6 @@ function syncToRoom() {
   updateOwnMemberEntry();
   COLLAB.db.ref(`rooms/${COLLAB.roomId}`).set({
     hostClientId: COLLAB.hostClientId,
-    todos: state.todos,
     routines: state.routines,
     routineCompletions: state.routineCompletions,
     inbox: state.inbox,
@@ -584,7 +620,6 @@ async function createRoom() {
 
   await COLLAB.db.ref(`rooms/${code}`).set({
     hostClientId: COLLAB.clientId,
-    todos: state.todos,
     routines: state.routines,
     routineCompletions: state.routineCompletions,
     inbox: state.inbox,
@@ -685,12 +720,15 @@ function leaveRoom() {
 
 function resetAllData() {
   const ok = confirm(
-    '모든 일정·루틴·메모가 이 기기에서 삭제되고 파티 연결이 해제됩니다.\n\n닉네임과 앱 설정은 유지됩니다. 계속할까요?'
+    '루틴·메모·파티 연결을 이 기기에서 초기화합니다.\n\n캘린더 할 일(MongoDB)은 Compass에서 직접 지울 수 있어요.\n닉네임과 앱 설정은 유지됩니다. 계속할까요?'
   );
   if (!ok) return;
 
   disconnectParty();
-  state = defaultState();
+  state.routines = [];
+  state.routineCompletions = [];
+  state.inbox = [];
+  state.meta = { hostedRoom: false, joinedRoom: false };
   selectedDate = null;
   currentMonth = new Date();
   localStorage.removeItem(STORAGE_KEY);
@@ -698,7 +736,7 @@ function resetAllData() {
   closeDetail();
   updatePartyUI();
   renderAll();
-  showToast('데이터가 초기화되었습니다. 새로 시작할 수 있어요!');
+  showToast('로컬 데이터가 초기화되었습니다');
 }
 
 function copyRoomLink() {
@@ -967,41 +1005,53 @@ function renderDayCellEvents(eventsEl, key) {
 }
 
 /* ===== Mutations ===== */
-function addTodo(title, date, time) {
-  state.todos.push({
-    id: uid(),
-    title: title.trim(),
-    date,
-    time: time || '09:00',
-    completed: false,
-    ...getAuthorMeta()
-  });
-  save();
-  renderAll();
-}
-
-function toggleTodo(id) {
-  const t = state.todos.find(x => x.id === id);
-  if (t) {
-    const wasDone = t.completed;
-    t.completed = !t.completed;
-    if (isInCoopRoom()) {
-      if (t.completed) Object.assign(t, getCompletionMeta());
-      else {
-        delete t.completedBy;
-        delete t.completedByName;
-      }
-    }
-    save();
+async function addTodo(title, date, time) {
+  try {
+    const todo = await apiRequest('/api/todos', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: title.trim(),
+        date,
+        time: time || '09:00'
+      })
+    });
+    state.todos.push(todo);
     renderAll();
-    if (!wasDone && t.completed) showXpToast('+10 XP! 퀘스트 클리어!');
+  } catch (err) {
+    showToast(err.message || '할 일 저장 실패');
   }
 }
 
-function deleteTodo(id) {
-  state.todos = state.todos.filter(x => x.id !== id);
-  save();
-  renderAll();
+async function toggleTodo(id) {
+  const t = state.todos.find(x => x.id === id);
+  if (!t) return;
+  const wasDone = t.completed;
+  const completed = !t.completed;
+  try {
+    const updated = await apiRequest(`/api/todos/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ completed })
+    });
+    Object.assign(t, updated);
+    renderAll();
+    if (!wasDone && completed) showXpToast('+10 XP! 퀘스트 클리어!');
+  } catch (err) {
+    showToast(err.message || '수정 실패');
+  }
+}
+
+async function deleteTodo(id) {
+  try {
+    await apiRequest(`/api/todos/${id}`, { method: 'DELETE' });
+    state.todos = state.todos.filter(x => x.id !== id);
+    state.inbox.forEach(item => {
+      if (item.linkedTodoId === id) item.linkedTodoId = null;
+    });
+    saveLocal();
+    renderAll();
+  } catch (err) {
+    showToast(err.message || '삭제 실패');
+  }
 }
 
 function addRoutine(data) {
@@ -1319,7 +1369,7 @@ function closeCopyModal() {
   document.getElementById('copyModal').setAttribute('aria-hidden', 'true');
 }
 
-function copyInboxToSchedule() {
+async function copyInboxToSchedule() {
   if (!copyTargetId) return;
   const item = state.inbox.find(x => x.id === copyTargetId);
   if (!item) return;
@@ -1333,30 +1383,36 @@ function copyInboxToSchedule() {
 
   const existing = getInboxLinkedTodo(item);
 
-  if (existing) {
-    existing.date = date;
-    existing.time = time || '09:00';
-    save();
+  try {
+    if (existing) {
+      const updated = await apiRequest(`/api/todos/${existing.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ date, time: time || '09:00' })
+      });
+      Object.assign(existing, updated);
+      renderAll();
+      closeCopyModal();
+      showToast(`${formatScheduleBadge(existing)} 으로 수정됐어요!`);
+      return;
+    }
+
+    const todo = await apiRequest('/api/todos', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: item.title,
+        date,
+        time: time || '09:00'
+      })
+    });
+    state.todos.push(todo);
+    item.linkedTodoId = todo.id;
+    saveLocal();
     renderAll();
     closeCopyModal();
-    showToast(`${formatScheduleBadge(existing)} 으로 수정됐어요!`);
-    return;
+    showToast(`${formatDateLabel(date)} 일정에 추가됐어요!`);
+  } catch (err) {
+    showToast(err.message || '일정 저장 실패');
   }
-
-  const todoId = uid();
-  state.todos.push({
-    id: todoId,
-    title: item.title,
-    date,
-    time: time || '09:00',
-    completed: false,
-    ...getAuthorMeta()
-  });
-  item.linkedTodoId = todoId;
-  save();
-  renderAll();
-  closeCopyModal();
-  showToast(`${formatDateLabel(date)} 일정에 추가됐어요!`);
 }
 
 function renderInbox() {
@@ -2007,12 +2063,6 @@ function seedSampleData() {
     { id: r3, title: '주간 회고', color: ROUTINE_COLORS[2], frequency: 'monthly', targetCount: 4, days: [0] }
   );
 
-  state.todos.push(
-    { id: uid(), title: '월간 미팅', date: key, time: '10:00', completed: false },
-    { id: uid(), title: '프로젝트 마감', date: key, time: '15:00', completed: false },
-    { id: uid(), title: '운동', date: toDateKey(tomorrow), time: '07:00', completed: false }
-  );
-
   state.inbox.push(
     { id: uid(), title: '장보기', linkedTodoId: null },
     { id: uid(), title: '친구에게 연락하기', linkedTodoId: null },
@@ -2027,12 +2077,40 @@ function seedSampleData() {
   saveLocal();
 }
 
+async function seedSampleTodos() {
+  const today = new Date();
+  const key = toDateKey(today);
+  const tomorrow = new Date(today);
+  tomorrow.setDate(today.getDate() + 1);
+
+  const samples = [
+    { title: '월간 미팅', date: key, time: '10:00' },
+    { title: '프로젝트 마감', date: key, time: '15:00' },
+    { title: '운동', date: toDateKey(tomorrow), time: '07:00' }
+  ];
+
+  for (const s of samples) {
+    try {
+      const todo = await apiRequest('/api/todos', {
+        method: 'POST',
+        body: JSON.stringify(s)
+      });
+      state.todos.push(todo);
+    } catch {
+      break;
+    }
+  }
+}
+
 /* ===== Init ===== */
 async function init() {
   loadFromStorage();
+  await loadTodosFromApi();
   const imported = loadFromUrl();
-  if (!imported && state.todos.length === 0 && state.routines.length === 0 && state.inbox.length === 0) {
+  const isEmpty = state.todos.length === 0 && state.routines.length === 0 && state.inbox.length === 0;
+  if (!imported && isEmpty) {
     seedSampleData();
+    await seedSampleTodos();
   }
   bindEvents();
   initColorPicker();
@@ -2040,7 +2118,6 @@ async function init() {
   resetRoutineForm();
   applyDefaultTodoTime();
   renderAll();
-  await autoJoinFromUrl();
 }
 
 init();
